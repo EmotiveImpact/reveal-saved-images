@@ -1,0 +1,10 @@
+.DS_Store
+*.zip
+node_modules/
+
+# private strategy / marketing notes — never publish
+PROJECT-NOTES.md
+LISTING.md
+REDDIT-POST.md
+.preview.html
+.claude/
