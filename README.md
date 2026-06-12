@@ -63,7 +63,8 @@ Settings).
 
 ## 🆓 Install (free)
 
-The full extension is free and open-source. Build it yourself in 30 seconds:
+The full extension is free to use, with source you can read and verify. Build
+it yourself in 30 seconds:
 
 1. [Download this folder](#) (or `git clone`)
 2. Open `chrome://extensions`
@@ -131,6 +132,14 @@ lazily).
 | `content.js` | The reveal logic |
 | `popup.html` / `popup.js` | Toolbar popup |
 | `icons/` | Toolbar icons + source `icon.svg` |
+
+## License
+
+© 2026 EmotiveImpact. **All rights reserved.** The source is public so you can
+read, verify, and use the extension — but copying, modifying, redistributing, or
+reusing the code in other projects is **not** permitted without written
+permission. Any reference to this project must credit the author and link back
+here. See [LICENSE](LICENSE) for full terms.
 
 ---
 
