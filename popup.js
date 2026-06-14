@@ -2,8 +2,8 @@
 
 // ---- configurable links ----------------------------------------------------
 const BEER_URL  = "https://ko-fi.com/emotiveimpact";          // tip jar ("" hides it)
-// Report-an-issue destination. Email for now; swap to a GitHub issues URL later.
-const ISSUE_URL = "mailto:emotiveimpact@gmail.com?subject=Reveal%20Saved%20Images%20-%20issue&body=What%20went%20wrong%3A%0A%0APage%20URL%3A%0A%0AExtension%20version%3A%20";
+// Report-an-issue destination — GitHub issues.
+const ISSUE_URL = "https://github.com/EmotiveImpact/reveal-saved-images/issues/new";
 const RATE_URL  = "";   // Chrome Web Store review URL once published ("" hides Rate)
 
 // Where "Open my saved list" sends you.
