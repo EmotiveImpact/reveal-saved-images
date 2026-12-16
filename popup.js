@@ -83,6 +83,10 @@ async function activeTab() {
   return tab;
 }
 
+const diagnostics = document.createElement("p");
+diagnostics.className = "statussub";
+statusCard.after(diagnostics);
+
 async function refresh() {
   // Settings + on/off come from storage (the source of truth) so the popup is
   // correct on ANY tab, even before we know if the page is supported.
@@ -102,6 +106,9 @@ async function refresh() {
       if (res && typeof res.on === "boolean") {
         setContext(true);
         setStatus(res.on);
+        diagnostics.textContent = res.sources === undefined ? "Reload this page to update Reveal." :
+          res.on ? `Sources ${res.sources} · Loaded ${res.loaded} · Failed ${res.failed}` : "Connected to this page";
+
         if (res.settings) setSettingsUI(res.settings);
         return;
       }
@@ -109,6 +116,7 @@ async function refresh() {
   } catch (_) { /* no content script on this tab → unsupported */ }
 
   setContext(false);
+  diagnostics.textContent = "Inactive here. Open Google Saved or refresh your list.";
 }
 
 // ---- actions ---------------------------------------------------------------
@@ -118,13 +126,13 @@ toggleBtn.addEventListener("click", async () => {
   if (tab && tab.id != null) {
     try {
       const res = await chrome.tabs.sendMessage(tab.id, { type: "toggle" });
-      if (res && typeof res.on === "boolean") { setStatus(res.on); return; }
+      if (res && typeof res.on === "boolean") { await refresh(); return; }
     } catch (_) { /* fall through to stored-flag flip */ }
   }
   // No content script here — flip the stored flag so it applies on next load.
   const { on } = await chrome.storage.local.get("on");
   await chrome.storage.local.set({ on: !on });
-  setStatus(!on);
+  await refresh();
 });
 
 openBtn.addEventListener("click", () => {

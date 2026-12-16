@@ -35,10 +35,15 @@
 
   const PLACEHOLDER = /1x1_transparent\.png|cleardot|gstatic\.com\/images\/branding|^data:/i;
 
+  const SOURCE = 'a[href*="imgurl="], a[href*="tbnid="], a[href*="imgurl%3D" i], [data-imgurl], [data-iurl], [data-storage-id][data-tbnid]';
+  const VIEWER = '[data-viewer-id], [role="dialog"]';
+
+  // Explicit image parameters can point to extensionless CDN endpoints.
   function looksLikeImageUrl(s) {
-    return typeof s === "string" &&
-      /^https?:\/\//.test(s) &&
-      /(gstatic|googleusercontent|ggpht|ytimg|bp\.blogspot|\.(jpg|jpeg|png|webp|gif|avif))/i.test(s);
+    try {
+      const url = new URL(s);
+      return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+    } catch (_) { return false; }
   }
   function tbnUrl(t) {
     return "https://encrypted-tbn0.gstatic.com/images?q=tbn:" + encodeURIComponent(t);
@@ -50,9 +55,20 @@
   // Parse a /imgres anchor -> { u: imgurl, t: tbnid }.
   function parseImgres(a) {
     try {
-      const p = new URL(a.href, location.href).searchParams;
-      const u = p.get("imgurl");
-      const t = p.get("tbnid");
+      const link = new URL(a.getAttribute("href") || "/", document.baseURI);
+      let p = link.searchParams;
+      if (!p.has("imgurl")) {
+        for (const key of ["url", "q", "target"]) {
+          const value = p.get(key);
+          if (!value || !value.includes("imgurl=")) continue;
+          const nested = new URL(value, link);
+          if (nested.pathname === "/imgres") { p = nested.searchParams; break; }
+        }
+      }
+      let u = p.get("imgurl") || a.dataset.imgurl || a.dataset.iurl;
+      if (u && /^https?%3a/i.test(u)) u = decodeURIComponent(u);
+      if (u && u.startsWith("//")) u = "https:" + u;
+      const t = p.get("tbnid") || link.searchParams.get("tbnid") || a.dataset.tbnid;
       if (goodUrl(u)) return { u, t };
       if (t) return { u: null, t };
     } catch (_) {}
@@ -72,7 +88,8 @@
       const prev = m[k];
       if (!prev || (!goodUrl(prev.u) && goodUrl(r.u))) m[k] = r;
     };
-    document.querySelectorAll('a[href*="imgurl="]').forEach((a) => {
+    document.querySelectorAll(SOURCE).forEach((a) => {
+      if (a.closest(VIEWER)) return;
       const r = parseImgres(a);
       if (!r) return;
       let el = a;
@@ -98,11 +115,11 @@
   function resolveInfo(el, map) {
     let node = el;
     for (let i = 0; i < 10 && node; i++, node = node.parentElement) {
-      if (node.matches && node.matches('a[href*="imgurl="]')) {
+      if (node.matches && node.matches(SOURCE)) {
         const r = parseImgres(node); if (r) return r;
       }
-      if (node.querySelector) {
-        const a = node.querySelector('a[href*="imgurl="]');
+      if (node === el && !node.matches(VIEWER)) {
+        const a = node.querySelector(SOURCE);
         if (a) { const r = parseImgres(a); if (r) return r; }
       }
       for (const k of ID_ATTRS) {
@@ -110,7 +127,8 @@
         if (v) { const key = v.replace(/^sliv-/, ""); if (map[key]) return map[key]; }
       }
       const tb = node.getAttribute && node.getAttribute("data-tbnid");
-      if (tb && map["tbn:" + tb]) return map["tbn:" + tb];
+      if (tb) return map["tbn:" + tb] || { u: null, t: tb };
+      if (node.matches(VIEWER)) break;
     }
     return null;
   }
@@ -129,24 +147,38 @@
     });
     let stage = 0;
     img.onerror = () => {
-      if (stage === 0 && tbnid) { stage = 1; img.src = tbnUrl(tbnid); }
+      if (stage === 0 && tbnid && url !== tbnUrl(tbnid)) { stage = 1; img.src = tbnUrl(tbnid); }
       else { img.onerror = null; hideDeadTile(img); }
     };
     img.src = url;
     return img;
   }
 
-  function injectOverlay(host, info) {
+  const hosts = new Map();
+  function restoreHost(host) {
+    const original = hosts.get(host);
+    host.querySelector(":scope > img.reveal-img")?.remove();
+    if (original) {
+      Object.assign(host.style, original);
+      hosts.delete(host);
+    }
+  }
+
+  function injectOverlay(host, info, active) {
     if (!host) return false;
     const url = pickUrl(info);
     if (!url) return false;
     // If we already injected here, only act when the source changed (handles
     // SPA tile recycling, where a cell is reused for a different saved image).
+    active.add(host);
     const existing = host.querySelector(":scope > img.reveal-img");
     if (existing) {
       if (existing.dataset.u === url) return false;
       existing.remove();
     }
+    if (!hosts.has(host)) hosts.set(host, {
+      position: host.style.position, overflow: host.style.overflow
+    });
     if (getComputedStyle(host).position === "static") host.style.position = "relative";
     host.style.overflow = "hidden";
     const r = host.getBoundingClientRect();
@@ -160,18 +192,19 @@
   function fixImg(img, info) {
     const url = pickUrl(info);
     if (!url) return false;
-    if (img.dataset.rev === url) return false;
+    if (img.dataset.rev === url && !img.hasAttribute("srcset") &&
+        (img.src === url || (info.t && img.src === tbnUrl(info.t)))) return false;
     if (img.dataset.revOrigSrc === undefined) {
+      img.dataset.revPolicy = img.referrerPolicy;
       img.dataset.revOrigSrc = img.getAttribute("src") || "";
       img.dataset.revOrigSrcset = img.getAttribute("srcset") || "";
     }
     img.dataset.rev = url;
     img.referrerPolicy = "no-referrer";
     img.removeAttribute("srcset");
-    img.style.outline = "";
     let stage = 0;
     img.onerror = () => {
-      if (stage === 0 && info.t) { stage = 1; img.src = tbnUrl(info.t); }
+      if (stage === 0 && info.t && url !== tbnUrl(info.t)) { stage = 1; img.src = tbnUrl(info.t); }
       else { img.onerror = null; }
     };
     img.src = url;
@@ -186,27 +219,29 @@
   function reveal() {
     if (!STATE.on) return;
     let map = null;                    // built lazily, only if the viewer needs it
+    const active = new Set();
     let n = 0;
 
     // 1) GRID (proven): inject into each saved-list tile. Skip anything inside
     //    the viewer dialog so the sidebar keeps its normal layout.
-    document.querySelectorAll('a[href*="imgurl="]').forEach((a) => {
+    document.querySelectorAll(SOURCE).forEach((a) => {
       if (a.closest('[role="dialog"], [data-viewer-id]')) return; // leave the viewer alone
       const info = parseImgres(a);
       if (!info) return;
       // Prefer stable data-* attributes over the obfuscated build-hash class.
-      const host = a.closest("[data-storage-id]") ||
-                   a.closest("[data-id]") ||
-                   a.closest(".bkepq") ||
-                   a.parentElement;
-      if (injectOverlay(host, info)) n++;
+      if (!info.u && a.querySelector(SOURCE)) return;
+      let host = a.closest("[data-storage-id], [data-id], .bkepq") || a.parentElement;
+      if (!host || host === document.body || host.querySelectorAll(SOURCE).length > 1) host = a;
+      if (host.matches("img, source, picture")) host = host.parentElement;
+      if (!host || host === document.body || host === document.documentElement) return;
+      if (injectOverlay(host, info, active)) n++;
     });
 
     // 2) VIEWER main preview (the box at the top). Fill ONLY that top stage —
     //    never the related-images list below it.
-    document.querySelectorAll('[data-viewer-id], [role="dialog"][data-sid], [role="dialog"][data-tbnid]')
+    document.querySelectorAll(VIEWER)
       .forEach((d) => {
-        if (d.offsetParent === null || d.getAttribute("aria-hidden") === "true") return; // not visible
+        if (!d.getClientRects().length || getComputedStyle(d).visibility === "hidden" || d.getAttribute("aria-hidden") === "true") return; // not visible
         if (d.offsetWidth < 240 || d.offsetHeight < 240) return; // not the open panel
         const dr = d.getBoundingClientRect();
         const W = dr.width, H = dr.height;
@@ -223,12 +258,8 @@
             bestTop = r.top; stageEl = nodes[i];
           }
         }
-        // Fallback when Google reflows and the heuristic finds nothing: use the
-        // dialog's own /imgres anchor's container, else the dialog itself.
-        if (!stageEl) {
-          const a = d.querySelector('a[href*="imgurl="]');
-          stageEl = (a && (a.closest("[data-viewer-id]") || a.parentElement)) || d;
-        }
+        // Never cover an entire dialog or borrow a neighbouring tile.
+        if (!stageEl) return;
 
         const info = resolveInfo(stageEl, (map ||= buildMap())) || resolveInfo(d, map);
         if (!info) return;
@@ -239,21 +270,22 @@
         const live = stageEl.querySelector("img:not(.reveal-img)");
         if (live) {
           const s = live.currentSrc || live.getAttribute("src");
-          if (s && !PLACEHOLDER.test(s) && !(live.complete && live.naturalWidth === 0)) return;
+          if (!live.dataset.rev && s && !PLACEHOLDER.test(s) && !(live.complete && live.naturalWidth === 0)) return;
           if (fixImg(live, info)) n++;
           return;
         }
         // Otherwise inject into the stage (injectOverlay refreshes if the
         // selected related image changed).
-        if (injectOverlay(stageEl, info)) n++;
+        if (injectOverlay(stageEl, info, active)) n++;
       });
 
+    for (const host of hosts.keys()) if (!active.has(host)) restoreHost(host);
     mountButton();
     if (n) LOG("revealed +" + n);
   }
 
   function clear() {
-    // remove injected overlays
+    for (const host of hosts.keys()) restoreHost(host);
     document.querySelectorAll("img.reveal-img").forEach((n) => n.remove());
     // restore in-place fixed <img> elements to their original src/srcset
     document.querySelectorAll("img[data-rev]").forEach((img) => {
@@ -263,6 +295,9 @@
         if (img.dataset.revOrigSrc) img.setAttribute("src", img.dataset.revOrigSrc);
         else img.removeAttribute("src");
       }
+      if (img.dataset.revPolicy) img.referrerPolicy = img.dataset.revPolicy;
+      else img.removeAttribute("referrerpolicy");
+      delete img.dataset.revPolicy;
       delete img.dataset.rev;
       delete img.dataset.revOrigSrc;
       delete img.dataset.revOrigSrcset;
@@ -299,7 +334,10 @@
         if (!STATE.on || debounce) return;
         debounce = setTimeout(() => { debounce = null; reveal(); }, 250);
       });
-      observer.observe(document.documentElement, { childList: true, subtree: true });
+      observer.observe(document.documentElement, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["href", "data-imgurl", "data-iurl", "src", "srcset", "aria-hidden", "role", ...ID_ATTRS]
+      });
     }
     syncButton();
     LOG("ON");
@@ -533,7 +571,11 @@
         try { chrome.storage.local.set({ on: STATE.on }); } catch (_) {}
         send && send({ on: STATE.on, settings: SETTINGS });
       } else if (msg && msg.type === "status") {
-        send && send({ on: STATE.on, settings: SETTINGS });
+        const images = [...document.querySelectorAll("img.reveal-img, img[data-rev]")];
+        const sources = [...document.querySelectorAll(SOURCE)].filter(a => parseImgres(a)).length;
+        const loaded = images.filter(i => i.complete && i.naturalWidth > 0).length;
+        const failed = images.filter(i => i.complete && !i.naturalWidth).length;
+        send && send({ on: STATE.on, settings: SETTINGS, sources, loaded, failed });
       } else if (msg && msg.type === "setSettings") {
         applySettings(msg.settings);
         try { chrome.storage.local.set(SETTINGS); } catch (_) {}
