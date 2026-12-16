@@ -41,6 +41,15 @@ with sync_playwright() as pw:
     check_preview("photo.jpg")
     page.evaluate("tile.removeAttribute('href')")
     page.wait_for_function("document.querySelectorAll('.reveal-img').length === 2")
+    page.evaluate("""document.body.insertAdjacentHTML('afterbegin', `
+      <div data-storage-id="three"><img src="https://example.org/placeholder.svg"
+          data-iurl="//example.org/original"></div>
+      <div><a href="/url?q=%2Fimgres%3Fimgurl%3Dhttps%253A%252F%252Fexample.org%252Fwrapped">E</a></div>
+      <div data-storage-id="four" data-tbnid="xyz"></div>`)""")
+    page.wait_for_function("document.querySelectorAll('.reveal-img').length === 5")
+    assert images.evaluate_all("els => els.slice(0,3).map(e=>e.src)") == [
+        "https://example.org/original", "https://example.org/wrapped",
+        "https://encrypted-tbn0.gstatic.com/images?q=tbn:xyz"]
     page.evaluate("window.__revealSavedImages.stop()")
     assert images.count() == 0
     assert page.locator("#preview").get_attribute("src") is None
