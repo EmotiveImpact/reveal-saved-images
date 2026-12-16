@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Reveal Saved Images",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Shows images Google hides on your own saved, interests, and collections pages — restores broken thumbnails and the viewer preview.",
   "permissions": [
     "storage"
