@@ -35,7 +35,7 @@
 
   const PLACEHOLDER = /1x1_transparent\.png|cleardot|gstatic\.com\/images\/branding|^data:/i;
 
-  const SOURCE = 'a[href*="imgurl="], a[href*="tbnid="], a[data-imgurl]';
+  const SOURCE = 'a[href*="imgurl="], a[href*="tbnid="], a[href*="imgurl%3D" i], [data-imgurl], [data-iurl], [data-storage-id][data-tbnid]';
   const VIEWER = '[data-viewer-id], [role="dialog"]';
 
   // Explicit image parameters can point to extensionless CDN endpoints.
@@ -55,9 +55,20 @@
   // Parse a /imgres anchor -> { u: imgurl, t: tbnid }.
   function parseImgres(a) {
     try {
-      const p = new URL(a.href, location.href).searchParams;
-      const u = p.get("imgurl") || a.dataset.imgurl;
-      const t = p.get("tbnid") || a.dataset.tbnid;
+      const link = new URL(a.getAttribute("href") || "/", document.baseURI);
+      let p = link.searchParams;
+      if (!p.has("imgurl")) {
+        for (const key of ["url", "q", "target"]) {
+          const value = p.get(key);
+          if (!value || !value.includes("imgurl=")) continue;
+          const nested = new URL(value, link);
+          if (nested.pathname === "/imgres") { p = nested.searchParams; break; }
+        }
+      }
+      let u = p.get("imgurl") || a.dataset.imgurl || a.dataset.iurl;
+      if (u && /^https?%3a/i.test(u)) u = decodeURIComponent(u);
+      if (u && u.startsWith("//")) u = "https:" + u;
+      const t = p.get("tbnid") || link.searchParams.get("tbnid") || a.dataset.tbnid;
       if (goodUrl(u)) return { u, t };
       if (t) return { u: null, t };
     } catch (_) {}
@@ -218,8 +229,11 @@
       const info = parseImgres(a);
       if (!info) return;
       // Prefer stable data-* attributes over the obfuscated build-hash class.
+      if (!info.u && a.querySelector(SOURCE)) return;
       let host = a.closest("[data-storage-id], [data-id], .bkepq") || a.parentElement;
       if (!host || host === document.body || host.querySelectorAll(SOURCE).length > 1) host = a;
+      if (host.matches("img, source, picture")) host = host.parentElement;
+      if (!host || host === document.body || host === document.documentElement) return;
       if (injectOverlay(host, info, active)) n++;
     });
 
@@ -322,7 +336,7 @@
       });
       observer.observe(document.documentElement, {
         childList: true, subtree: true, attributes: true,
-        attributeFilter: ["href", "data-imgurl", "src", "srcset", "aria-hidden", "role", ...ID_ATTRS]
+        attributeFilter: ["href", "data-imgurl", "data-iurl", "src", "srcset", "aria-hidden", "role", ...ID_ATTRS]
       });
     }
     syncButton();
@@ -557,7 +571,11 @@
         try { chrome.storage.local.set({ on: STATE.on }); } catch (_) {}
         send && send({ on: STATE.on, settings: SETTINGS });
       } else if (msg && msg.type === "status") {
-        send && send({ on: STATE.on, settings: SETTINGS });
+        const images = [...document.querySelectorAll("img.reveal-img, img[data-rev]")];
+        const sources = [...document.querySelectorAll(SOURCE)].filter(a => parseImgres(a)).length;
+        const loaded = images.filter(i => i.complete && i.naturalWidth > 0).length;
+        const failed = images.filter(i => i.complete && !i.naturalWidth).length;
+        send && send({ on: STATE.on, settings: SETTINGS, sources, loaded, failed });
       } else if (msg && msg.type === "setSettings") {
         applySettings(msg.settings);
         try { chrome.storage.local.set(SETTINGS); } catch (_) {}
